@@ -415,7 +415,13 @@ export class WebglRenderer extends Disposable implements IRenderer {
       this._glyphRenderer.value.invalidateAtlasTextures();
     }
 
-    // Render
+    // Render: clear to the theme background first so vertex warps (roll,
+    // pinch, barrel) uncover the show's background rather than black.
+    if (!this._optionsService.rawOptions.allowTransparency) {
+      const rgba = this._themeService.colors.background.rgba;
+      this._gl.clearColor(((rgba >>> 24) & 0xff) / 255, ((rgba >>> 16) & 0xff) / 255, ((rgba >>> 8) & 0xff) / 255, 1);
+      this._gl.clear(this._gl.COLOR_BUFFER_BIT);
+    }
     this._rectangleRenderer.value.renderBackgrounds();
     this._glyphRenderer.value.render(this._model);
     if (!this._cursorBlinkStateManager.value || this._cursorBlinkStateManager.value.isCursorVisible) {
