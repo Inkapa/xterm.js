@@ -414,14 +414,14 @@ export class RectangleRenderer extends Disposable {
   }
 
   /**
-   * `backgroundLayers` is the layer each cell resolved to. A cell above the
-   * content layer is drawn opaque by the glyph renderer, with its background
-   * baked into the quad, so it gets no rectangle here: a per-cell mode moves
-   * the quad and a rectangle would stay behind, leaving a copy of the cell
-   * where it used to be. Undefined means every cell keeps its rectangle,
-   * which is the case with no mode on and with tint off. In plane mode the
-   * same array says which cells keep a rectangle (0) and which do not (1), and
-   * `backing` adds the rectangles for the bottom plane's hidden cells.
+   * `backgroundLayers` says which cells keep a rectangle (0) and which do not
+   * (1). While a per-cell mode runs the glyph renderer draws cells opaque, with
+   * their backgrounds baked into the quad, so they get no rectangle here: the
+   * mode moves the quad and a rectangle would stay behind, leaving a copy of
+   * the cell where it used to be. Undefined means every cell keeps its
+   * rectangle, which is the case with no mode on and with tint off. In plane
+   * mode the bottom plane's opaque cells keep theirs, and `backing` adds the
+   * rectangles for that plane's hidden cells.
    */
   public updateBackgrounds(model: IRenderModel, backgroundLayers?: Uint8Array, backing?: { count: number, x: Uint16Array, y: Uint16Array, bg: Uint32Array }): void {
     const terminal = this._terminal;

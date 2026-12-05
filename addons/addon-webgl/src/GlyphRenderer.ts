@@ -41,7 +41,8 @@ const enum VertexAttribLocations {
   TEXCOORD = 5,
   TEXSIZE = 6,
   COLOR = 7,
-  BGCOLOR = 8
+  BGCOLOR = 8,
+  GLYPH_BOX = 9
 }
 
 const vertexShaderSource = `#version 300 es
@@ -54,6 +55,7 @@ layout (location = ${VertexAttribLocations.TEXCOORD}) in vec2 a_texcoord;
 layout (location = ${VertexAttribLocations.TEXSIZE}) in vec2 a_texsize;
 layout (location = ${VertexAttribLocations.COLOR}) in vec4 a_color;
 layout (location = ${VertexAttribLocations.BGCOLOR}) in vec4 a_bgcolor;
+layout (location = ${VertexAttribLocations.GLYPH_BOX}) in vec4 a_glyphbox;
 
 uniform mat4 u_projection;
 uniform vec2 u_resolution;
@@ -69,6 +71,7 @@ out vec2 v_texcoord;
 flat out int v_texpage;
 out vec4 v_color;
 out vec4 v_bgcolor;
+flat out vec4 v_texbox;
 
 // warpVertex distorts the whole frame at the vertex stage
 // (window.glyph.vtx). Unlike the per-cell geometry pass these are smooth,
@@ -114,7 +117,12 @@ void main() {
   vec4 warped = warpVertex(base);
   gl_Position = mix(base, base + (warped - base) * u_param[0], u_intensity);
   v_texpage = int(a_texpage);
-  v_texcoord = a_texcoord + a_unitquad * a_texsize;
+  // An opaque cell drawn whole has its glyph in part of its quad: the
+  // glyph's atlas region maps onto that part, and v_texbox bounds it.
+  vec2 span = a_glyphbox.zw - a_glyphbox.xy;
+  vec2 local = span.x > 0.0 && span.y > 0.0 ? (a_unitquad - a_glyphbox.xy) / span : a_unitquad;
+  v_texcoord = a_texcoord + local * a_texsize;
+  v_texbox = vec4(min(a_texcoord, a_texcoord + a_texsize), max(a_texcoord, a_texcoord + a_texsize));
   v_color = a_color;
   v_bgcolor = a_bgcolor;
 }`;
@@ -131,6 +139,7 @@ in vec2 v_texcoord;
 flat in int v_texpage;
 in vec4 v_color;
 in vec4 v_bgcolor;
+flat in highp vec4 v_texbox;
 
 uniform sampler2D u_texture[${maxFragmentShaderTextureUnits}];
 uniform highp int u_geometry;
@@ -173,7 +182,10 @@ vec4 sampleAtlas(vec2 uv) {
 vec4 sampleAt(vec2 uv) {
   vec4 texel = sampleAtlas(uv);
   if (v_bgcolor.a > 0.0) {
-    return vec4(mix(v_bgcolor.rgb, v_color.rgb, texel.a), 1.0);
+    // Past the glyph's box the cell is its background: the atlas there
+    // holds other glyphs.
+    float cover = all(greaterThanEqual(uv, v_texbox.xy)) && all(lessThanEqual(uv, v_texbox.zw)) ? texel.a : 0.0;
+    return vec4(mix(v_bgcolor.rgb, v_color.rgb, cover), 1.0);
   }
   return v_color * texel;
 }
@@ -323,7 +335,7 @@ void main() {
 //   [9..12] colour (rgba)  [13,14] cellpos
 // cellpos is last so a cell that draws nothing can zero everything before it;
 // it is written once per resize in clear().
-const INDICES_PER_CELL = 19;
+const INDICES_PER_CELL = 23;
 const BYTES_PER_CELL = INDICES_PER_CELL * Float32Array.BYTES_PER_ELEMENT;
 const CELL_POSITION_INDICES = 2;
 
@@ -511,10 +523,13 @@ export class GlyphRenderer extends Disposable {
   private _activeBuffer: number = 0;
   private _frameCount: number = 0;
   private _percell: IPercellModule | undefined;
-  // The layer each cell resolved to this frame, while cells above content
-  // draw opaque with their own background. Undefined when no per-cell mode
-  // is on, and with tint off, where the atlas has no stencil to mix across.
+  // The layer each cell resolved to this frame, while every cell draws
+  // opaque with its own background. Undefined when no per-cell mode is on,
+  // and with tint off, where the atlas has no stencil to mix across.
   private _backgroundLayers: Uint8Array | undefined;
+  // Every cell marked, for the rectangle renderer to draw no background
+  // under a frame without planes whose cells all draw opaque.
+  private _skipEvery: Uint8Array = new Uint8Array(0);
   private _percellGeometry: Float32Array | undefined;
   private _substitutionBudget: number = 0;
   private _substitutionRefilledAt: number = 0;
@@ -644,8 +659,11 @@ export class GlyphRenderer extends Disposable {
     gl.enableVertexAttribArray(VertexAttribLocations.BGCOLOR);
     gl.vertexAttribPointer(VertexAttribLocations.BGCOLOR, 4, gl.FLOAT, false, BYTES_PER_CELL, 13 * Float32Array.BYTES_PER_ELEMENT);
     gl.vertexAttribDivisor(VertexAttribLocations.BGCOLOR, 1);
+    gl.enableVertexAttribArray(VertexAttribLocations.GLYPH_BOX);
+    gl.vertexAttribPointer(VertexAttribLocations.GLYPH_BOX, 4, gl.FLOAT, false, BYTES_PER_CELL, 17 * Float32Array.BYTES_PER_ELEMENT);
+    gl.vertexAttribDivisor(VertexAttribLocations.GLYPH_BOX, 1);
     gl.enableVertexAttribArray(VertexAttribLocations.CELL_POSITION);
-    gl.vertexAttribPointer(VertexAttribLocations.CELL_POSITION, 2, gl.FLOAT, false, BYTES_PER_CELL, 17 * Float32Array.BYTES_PER_ELEMENT);
+    gl.vertexAttribPointer(VertexAttribLocations.CELL_POSITION, 2, gl.FLOAT, false, BYTES_PER_CELL, 21 * Float32Array.BYTES_PER_ELEMENT);
     gl.vertexAttribDivisor(VertexAttribLocations.CELL_POSITION, 1);
 
     // Setup static uniforms
@@ -737,6 +755,8 @@ export class GlyphRenderer extends Disposable {
         this._backgroundLayers = this._percell.layers(this._sampleCount);
         if (this._planeMode) {
           this._preparePlaneFrame(cells);
+        } else if (this._skipEvery.length !== cells) {
+          this._skipEvery = new Uint8Array(cells).fill(1);
         }
       }
     }
@@ -894,8 +914,8 @@ export class GlyphRenderer extends Disposable {
     for (let k = 0; k < this._extraCount; k++) {
       const sample = cells + k;
       // a_cellpos: the position an extra was last at is not its own.
-      array[sample * INDICES_PER_CELL + 17] = this._extraX[k] / cols;
-      array[sample * INDICES_PER_CELL + 18] = this._extraY[k] / rows;
+      array[sample * INDICES_PER_CELL + 21] = this._extraX[k] / cols;
+      array[sample * INDICES_PER_CELL + 22] = this._extraY[k] / rows;
       this._updateCell(array, this._extraX[k], this._extraY[k], this._extraCode[k], this._extraBg[k], this._extraFg[k], 0, '', 1, 0, sample);
     }
   }
@@ -955,14 +975,17 @@ export class GlyphRenderer extends Disposable {
   }
 
   /**
-   * The layer each cell resolved to, for the cells the rectangle renderer
-   * must not draw a background for because this renderer draws them opaque.
-   * Undefined means every cell keeps its rectangle.
+   * The cells the rectangle renderer must not draw a background for (1)
+   * because this renderer draws them opaque. Undefined means every cell keeps
+   * its rectangle.
    */
   public get backgroundLayers(): Uint8Array | undefined {
     // In plane mode the rectangle renderer keeps a rectangle only for the
     // bottom plane's opaque cells, which is how that plane is backed.
-    return this._planeMode ? this._rectSkip : this._backgroundLayers;
+    if (this._planeMode) {
+      return this._rectSkip;
+    }
+    return this._backgroundLayers === undefined ? undefined : this._skipEvery;
   }
 
   /**
@@ -1032,17 +1055,16 @@ export class GlyphRenderer extends Disposable {
       $glyph = this._atlas.getRasterizedGlyph(code, bg, fg, ext, false, this._terminal.element);
     }
 
-    // A cell above the content layer draws opaque, with its own background
-    // mixed in. Its glyph may be empty (a space, which is what a sky is made
-    // of), and an empty glyph has no quad, so that cell gets a full-cell one
-    // that samples nothing.
-    if (this._planeMode) {
-      // Every cell of a frame with planes draws opaque with its own
-      // background, moving with it, unless its background is transparent.
-      $backgroundLayer = this._backgroundLayers !== undefined && this._backgroundLayers.length === samples &&
-        (sample < this._terminal.cols * this._terminal.rows ? this._flatOver[sample] === 0 : this._extraOver[sample - this._terminal.cols * this._terminal.rows] === 0);
-    } else {
-      $backgroundLayer = this._backgroundLayers !== undefined && this._backgroundLayers.length === samples && this._backgroundLayers[sample] > 0;
+    // While a per-cell mode runs every cell draws opaque, with its own
+    // background mixed in, so it moves with its background as native draws
+    // it. Its glyph may be empty (a space, which is what a sky is made of),
+    // and an empty glyph has no quad, so that cell gets a full-cell one that
+    // samples nothing.
+    $backgroundLayer = this._backgroundLayers !== undefined && this._backgroundLayers.length === samples;
+    if ($backgroundLayer && this._planeMode) {
+      // A cell over a transparent background draws only its glyph.
+      const cells = this._terminal.cols * this._terminal.rows;
+      $backgroundLayer = sample < cells ? this._flatOver[sample] === 0 : this._extraOver[sample - cells] === 0;
     }
     $solid = $backgroundLayer && ($glyph.size.x === 0 || $glyph.size.y === 0);
     if ($backgroundLayer) {
@@ -1123,11 +1145,10 @@ export class GlyphRenderer extends Disposable {
       array[$i + 11] = 1;
       array[$i + 12] = 1;
     }
-    // a_bgcolor: a cell above the content layer draws opaque with its
-    // background mixed in and gets no rectangle behind it, so it can move
-    // without leaving one. Alpha 0 marks every other cell, which draws as
-    // before. A colour-keyed atlas has no coverage mask to mix across, so
-    // with tint off no cell is above the content layer.
+    // a_bgcolor: an opaque cell has its background mixed in and gets no
+    // rectangle behind it, so it can move without leaving one. Alpha 0 marks
+    // every other cell, which draws as before. A colour-keyed atlas has no
+    // coverage mask to mix across, so with tint off no cell draws opaque.
     if ($backgroundLayer) {
       array[$i + 13] = (($bgRgba >>> 24) & 0xFF) / 255;
       array[$i + 14] = (($bgRgba >>> 16) & 0xFF) / 255;
@@ -1149,6 +1170,25 @@ export class GlyphRenderer extends Disposable {
       }
     }
 
+    // a_glyphbox: the glyph fills its quad, unless an opaque cell with a
+    // glyph is drawn whole, its background around the glyph's box.
+    array[$i + 17] = 0;
+    array[$i + 18] = 0;
+    array[$i + 19] = 1;
+    array[$i + 20] = 1;
+    if ($backgroundLayer && !$solid) {
+      const cellWidth = this._dimensions.device.cell.width * Math.max(width, 1);
+      const cellHeight = this._dimensions.device.cell.height;
+      array[$i + 17] = array[$i] / cellWidth;
+      array[$i + 18] = array[$i + 1] / cellHeight;
+      array[$i + 19] = array[$i + 17] + array[$i + 2] * this._dimensions.device.canvas.width / cellWidth;
+      array[$i + 20] = array[$i + 18] + array[$i + 3] * this._dimensions.device.canvas.height / cellHeight;
+      array[$i] = 0;
+      array[$i + 1] = 0;
+      array[$i + 2] = cellWidth / this._dimensions.device.canvas.width;
+      array[$i + 3] = cellHeight / this._dimensions.device.canvas.height;
+    }
+
     if (geometry) {
       // The shared core works in font pixels of an 8x16 cell; scale to
       // this renderer's device cell so one amount looks the same at any
@@ -1157,14 +1197,21 @@ export class GlyphRenderer extends Disposable {
       array[$i + 1] += geometry[PercellChannel.DY * samples + sample] * this._dimensions.device.cell.height / 16;
       array[$i + 2] *= geometry[PercellChannel.W_SCALE * samples + sample];
       array[$i + 3] *= geometry[PercellChannel.H_SCALE * samples + sample];
-      // Mirror by negating the texture span from the opposite edge.
+      // Mirror by negating the texture span from the opposite edge. A cell
+      // drawn whole mirrors where its glyph sits in it too.
       if (geometry[PercellChannel.MIRROR_X * samples + sample] !== 0) {
         array[$i + 5] += array[$i + 7];
         array[$i + 7] = -array[$i + 7];
+        const left = array[$i + 17];
+        array[$i + 17] = 1 - array[$i + 19];
+        array[$i + 19] = 1 - left;
       }
       if (geometry[PercellChannel.MIRROR_Y * samples + sample] !== 0) {
         array[$i + 6] += array[$i + 8];
         array[$i + 8] = -array[$i + 8];
+        const top = array[$i + 18];
+        array[$i + 18] = 1 - array[$i + 20];
+        array[$i + 20] = 1 - top;
       }
     }
 
@@ -1197,8 +1244,8 @@ export class GlyphRenderer extends Disposable {
     i = 0;
     for (let y = 0; y < terminal.rows; y++) {
       for (let x = 0; x < terminal.cols; x++) {
-        this._vertices.attributes[i + 17] = x / terminal.cols;
-        this._vertices.attributes[i + 18] = y / terminal.rows;
+        this._vertices.attributes[i + 21] = x / terminal.cols;
+        this._vertices.attributes[i + 22] = y / terminal.rows;
         i += INDICES_PER_CELL;
       }
     }
