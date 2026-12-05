@@ -456,9 +456,9 @@ export function percellModule(): IPercellModule | undefined {
   return module && (module.active || module.looks) ? module : undefined;
 }
 
-// Channel layout of IPercellModule.geometry, channel-major, one run of
-// cols*rows floats per channel. Matches glyph's cell::CellGeometry::channels.
-const enum PercellChannel { DX, DY, W_SCALE, H_SCALE, DC, DR, MIRROR_X, MIRROR_Y, ACTIVE, COUNT }
+// Channel layout of IPercellModule.geometry, channel-major, one run of a
+// float per sample per channel. Matches glyph's cell::CellGeometry::channels.
+const enum PercellChannel { DX, DY, W_SCALE, H_SCALE, DC, DR, MIRROR_X, MIRROR_Y, ACTIVE, SMEAR_X, SMEAR_Y, COUNT }
 
 // New glyphs the index modes may rasterize into the atlas per 60 Hz frame's
 // worth of time. Unbudgeted substitution at a 211x49 grid measured over 80%
@@ -1212,6 +1212,16 @@ export class GlyphRenderer extends Disposable {
         const top = array[$i + 18];
         array[$i + 18] = 1 - array[$i + 20];
         array[$i + 20] = 1 - top;
+      }
+      // smear samples the glyph from a neighbouring part of the atlas, as
+      // native reads it from the neighbouring glyphs of its font, by an
+      // amount in font pixels too. A blank glyph has nothing to smear.
+      const smearX = geometry[PercellChannel.SMEAR_X * samples + sample];
+      const smearY = geometry[PercellChannel.SMEAR_Y * samples + sample];
+      const atlasPage = this._atlas.pages[$glyph.texturePage];
+      if ((smearX !== 0 || smearY !== 0) && !$solid && array[$i + 7] !== 0 && atlasPage) {
+        array[$i + 5] += smearX / 8 * this._dimensions.device.cell.width / atlasPage.canvas.width;
+        array[$i + 6] += smearY / 16 * this._dimensions.device.cell.height / atlasPage.canvas.height;
       }
     }
 
