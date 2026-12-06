@@ -74,6 +74,7 @@ layout (location = ${VertexAttribLocations.COLOR}) in vec4 a_color;
 layout (location = ${VertexAttribLocations.UNIT_QUAD}) in vec2 a_unitquad;
 
 uniform mat4 u_projection;
+uniform vec2 u_resolution;
 uniform highp int u_vtx;
 uniform highp float u_vtime;
 uniform highp float u_intensity;
@@ -87,22 +88,28 @@ out vec4 v_color;
 // background bends together with the foreground (window.glyph.vtx).
 vec4 warpVertex(vec4 pos) {
   vec2 p = pos.xy;
+  vec2 res = max(u_resolution, vec2(1.0));
+  vec2 aspect = res / min(res.x, res.y);
+  vec2 ref = aspect / vec2(16.0 / 9.0, 1.0);
   if (u_vtx == 1) {
-    pos.xy = p * (1.0 + 0.18 * dot(p, p));
+    vec2 q = p * vec2(min(ref.x, 1.0), 1.0 / aspect.y);
+    pos.xy = p * (1.0 + 0.18 * dot(q, q));
   } else if (u_vtx == 2) {
-    pos.x += p.y * 0.25;
+    pos.x += p.y * (0.25 / max(ref.x, aspect.y));
   } else if (u_vtx == 3) {
-    pos.xy += vec2(sin(u_vtime * 1.7), cos(u_vtime * 2.3)) * 0.02;
+    pos.xy += vec2(sin(u_vtime * 1.7), cos(u_vtime * 2.3)) * (0.02 / ref);
   } else if (u_vtx == 4) {
-    pos.x += sin(p.y * 10.0 + u_vtime * 0.2) * 0.03;
+    pos.x += sin(p.y * aspect.y * 10.0 + u_vtime * 0.2) * (0.03 / max(ref.x, 1.0));
   } else if (u_vtx == 5) {
-    pos.xy = p * (1.0 - 0.25 * exp(-dot(p, p) * 3.0));
+    vec2 q = p * ref;
+    pos.xy = p * (1.0 - 0.25 * exp(-dot(q, q) * 3.0));
   } else if (u_vtx == 6) {
-    float a = length(p) * 0.8 + u_vtime * 0.01;
+    vec2 q = p * vec2(min(ref.x, 1.0), 1.0 / aspect.y);
+    float a = length(q) * 0.8 + u_vtime * 0.01;
     float s = sin(a), c = cos(a);
     pos.xy = mat2(c, -s, s, c) * p;
   } else if (u_vtx == 7) {
-    pos.y += mod(u_vtime * 0.02, 2.0) - 1.0;
+    pos.y += (mod(u_vtime * 0.02, 2.0) - 1.0) / aspect.y;
   }
   return pos;
 }

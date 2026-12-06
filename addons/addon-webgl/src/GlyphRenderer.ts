@@ -80,29 +80,35 @@ flat out vec4 v_texbox;
 // clip space, which is NDC here because the projection is orthographic.
 vec4 warpVertex(vec4 pos) {
   vec2 p = pos.xy;
+  vec2 res = max(u_resolution, vec2(1.0));
+  vec2 aspect = res / min(res.x, res.y);
+  vec2 ref = aspect / vec2(16.0 / 9.0, 1.0);
   if (u_vtx == 1) {
     // barrel: CRT bulge, corners pushed outward
-    pos.xy = p * (1.0 + 0.18 * dot(p, p));
+    vec2 q = p * vec2(min(ref.x, 1.0), 1.0 / aspect.y);
+    pos.xy = p * (1.0 + 0.18 * dot(q, q));
   } else if (u_vtx == 2) {
     // shear: the screen skews sideways with height
-    pos.x += p.y * 0.25;
+    pos.x += p.y * (0.25 / max(ref.x, aspect.y));
   } else if (u_vtx == 3) {
     // quake: the whole image shakes on its own
-    pos.xy += vec2(sin(u_vtime * 1.7), cos(u_vtime * 2.3)) * 0.02;
+    pos.xy += vec2(sin(u_vtime * 1.7), cos(u_vtime * 2.3)) * (0.02 / ref);
   } else if (u_vtx == 4) {
     // ripple: a travelling horizontal wave, like a flapping flag
-    pos.x += sin(p.y * 10.0 + u_vtime * 0.2) * 0.03;
+    pos.x += sin(p.y * aspect.y * 10.0 + u_vtime * 0.2) * (0.03 / max(ref.x, 1.0));
   } else if (u_vtx == 5) {
     // pinch: the centre gets sucked inward
-    pos.xy = p * (1.0 - 0.25 * exp(-dot(p, p) * 3.0));
+    vec2 q = p * ref;
+    pos.xy = p * (1.0 - 0.25 * exp(-dot(q, q) * 3.0));
   } else if (u_vtx == 6) {
     // twist: a swirl whose angle grows with radius and drifts in time
-    float a = length(p) * 0.8 + u_vtime * 0.01;
+    vec2 q = p * vec2(min(ref.x, 1.0), 1.0 / aspect.y);
+    float a = length(q) * 0.8 + u_vtime * 0.01;
     float s = sin(a), c = cos(a);
     pos.xy = mat2(c, -s, s, c) * p;
   } else if (u_vtx == 7) {
     // roll: the picture slides down and snaps back, a vertical hold desync
-    pos.y += mod(u_vtime * 0.02, 2.0) - 1.0;
+    pos.y += (mod(u_vtime * 0.02, 2.0) - 1.0) / aspect.y;
   }
   return pos;
 }
