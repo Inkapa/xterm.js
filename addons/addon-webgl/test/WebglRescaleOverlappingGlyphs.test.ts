@@ -112,7 +112,7 @@ async function writeGlyphs(ctx: ITestContext, glyphs: { [code: number]: { width:
 
 async function getGlyphBounds(ctx: ITestContext): Promise<number[][] | undefined> {
   return ctx.page.evaluate(() => {
-    const indicesPerCell = 11;
+    const indicesPerCell = 15;
     const renderer = (window as unknown as ITestWindow).addon._renderer;
     const attributes = renderer?._glyphRenderer.value?._vertices.attributes;
     if (!renderer || !attributes) {

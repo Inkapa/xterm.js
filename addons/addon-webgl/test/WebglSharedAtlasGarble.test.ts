@@ -85,6 +85,21 @@ async function loadWebglStrict(ctx: ITestContext): Promise<void> {
   expect(isWebglRenderer, 'WebGL renderer must be active').toBe(true);
 }
 
+/**
+ * Bakes the colour into every glyph of the shared atlas, so a flood of coloured text fills its
+ * pages. Tinted, one glyph serves every colour and the pages never fill.
+ */
+async function bakeGlyphColors(ctx: ITestContext): Promise<void> {
+  await ctx.page.evaluate(() => {
+    const atlas = window.addon?._renderer?._charAtlas as { constructor: { tintGlyphs?: boolean }, clearTexture?: () => void } | undefined;
+    if (!atlas?.clearTexture) {
+      throw new Error('Terminal A must have a clearable texture atlas');
+    }
+    atlas.constructor.tintGlyphs = false;
+    atlas.clearTexture();
+  });
+}
+
 async function createTerminalB(ctx: ITestContext): Promise<void> {
   await ctx.page.evaluate(() => {
     window.termB?.dispose();
@@ -400,6 +415,7 @@ test.describe('shared-atlas garble across terminals (#6038)', () => {
     try {
       await openTerminal(ctx, { cols: 80, rows: 24 });
       await loadWebglStrict(ctx);
+      await bakeGlyphColors(ctx);
       await createTerminalB(ctx);
       await setMaxAtlasPages(ctx, 4);
       await writeToBAndWaitForRender(ctx, HEADER);
@@ -474,6 +490,7 @@ test.describe('shared-atlas garble across terminals (#6038)', () => {
     try {
       await openTerminal(ctx, { cols: 80, rows: 24 });
       await loadWebglStrict(ctx);
+      await bakeGlyphColors(ctx);
       await createTerminalB(ctx);
       await setMaxAtlasPages(ctx, 8);
       await writeToBAndWaitForRender(ctx, HEADER);
