@@ -99,6 +99,7 @@ export class MouseService implements IMouseService {
     register(Gesture.addTarget(target.screenElement));
     register(addDisposableListener(target.screenElement, GestureEventType.START, () => this._handleTouchStart()));
     register(addDisposableListener(target.screenElement, GestureEventType.CHANGE, (e: IGestureEvent) => this._handleTouchChange(ctx, e)));
+    register(addDisposableListener(target.screenElement, GestureEventType.TAP, (e: IGestureEvent) => this._handleTouchTap(e)));
   }
 
   private _sendEvent(ctx: IMouseBindContext, ev: MouseEvent | WheelEvent): boolean {
@@ -295,6 +296,29 @@ export class MouseService implements IMouseService {
 
   private _handleTouchStart(): void {
     this._touchScrollAccumulator = 0;
+  }
+
+  /**
+   * The gesture recognizer cancels touches on the screen element, which also cancels the mouse
+   * events a browser makes out of a tap. Dispatch them here, so that a tap reaches the application,
+   * activates links and clicks through to the embedder as it does everywhere else.
+   */
+  private _handleTouchTap(e: IGestureEvent): void {
+    const target = e.initialTarget as Element;
+    const view = target.ownerDocument.defaultView!;
+    const init: MouseEventInit = {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view,
+      detail: e.tapCount,
+      clientX: e.pageX - view.scrollX,
+      clientY: e.pageY - view.scrollY
+    };
+    target.dispatchEvent(new view.MouseEvent('mousemove', { ...init, detail: 0 }));
+    target.dispatchEvent(new view.MouseEvent('mousedown', { ...init, buttons: 1 }));
+    target.dispatchEvent(new view.MouseEvent('mouseup', init));
+    target.dispatchEvent(new view.MouseEvent('click', init));
   }
 
   private _handleTouchChange(ctx: IMouseBindContext, e: IGestureEvent): void {

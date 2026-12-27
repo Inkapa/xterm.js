@@ -3,6 +3,7 @@
  * @license MIT
  */
 import { assert } from 'chai';
+import { JSDOM } from 'jsdom';
 import { AltMouseCursorController, MouseEventCssClasses, MouseService } from './MouseService';
 import { MouseStateService } from '../../common/services/MouseStateService';
 import { CoreMouseAction, CoreMouseButton } from '../../common/Types';
@@ -465,5 +466,22 @@ describe('MouseService multi-window', () => {
     } as any);
     assert.deepEqual(childDocument.removed, ['mouseup', 'mousemove']);
     assert.deepEqual(openDocument.removed, []);
+  });
+});
+
+describe('MouseService touch taps', () => {
+  it('turns a tap into the mouse events of a click, at the place tapped', () => {
+    const { window } = new JSDOM('<div><span></span></div>');
+    const seen: string[] = [];
+    for (const type of ['mousemove', 'mousedown', 'mouseup', 'click']) {
+      window.document.querySelector('div')!.addEventListener(type, ev => {
+        const { clientX, clientY, buttons } = ev as MouseEvent;
+        seen.push(`${type} ${clientX},${clientY} ${buttons}`);
+      });
+    }
+    (MouseService.prototype as any)._handleTouchTap({
+      initialTarget: window.document.querySelector('span'), pageX: 12, pageY: 34, tapCount: 1
+    });
+    assert.deepEqual(seen, ['mousemove 12,34 0', 'mousedown 12,34 1', 'mouseup 12,34 0', 'click 12,34 0']);
   });
 });
