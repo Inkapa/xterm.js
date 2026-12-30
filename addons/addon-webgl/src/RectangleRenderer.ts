@@ -31,7 +31,6 @@ function shaderBgBit(name: string): number {
     case 'flicker': return 64;
     case 'vignette': return 128;
     case 'mosaic': return 256;
-    case 'sweep': return 512;
     case 'dither': return 1024;
     case 'bayer': return 2048;
     case 'grays': return 4096;
@@ -211,12 +210,6 @@ void main() {
     vec2 blk = floor(gl_FragCoord.xy / 16.0);
     float n = fract(sin(dot(blk, vec2(12.9898, 78.233)) + u_time * 0.1) * 43758.5453);
     outColor.rgb *= 0.4 + 0.6 * n;
-  }
-  if ((u_geometry & 512) != 0) {
-    // sweep: a bright bar scans down the screen
-    float sy = gl_FragCoord.y / u_resolution.y;
-    float bar = smoothstep(0.03, 0.0, abs(fract(sy - u_time * 0.01) - 0.5));
-    outColor.rgb += bar * 0.5;
   }
   if ((u_geometry & 1024) != 0) {
     // dither: 1-bit ordered dithering of the background luminance, the
